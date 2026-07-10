@@ -3,26 +3,20 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
+
 from pathlib import Path
 
 from sklearn.preprocessing import OrdinalEncoder
 from sklearn.feature_selection import mutual_info_regression
 
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
-from sklearn.metrics import (
-    mean_absolute_error,
-    mean_squared_error,
-    r2_score,
-    mean_absolute_percentage_error,
-)
-from sklearn.preprocessing import KBinsDiscretizer
+
+from sklearn.preprocessing import OneHotEncoder
+from sklearn.compose import ColumnTransformer
+
+from sklearn.ensemble import RandomForestRegressor
+
 import category_encoders as ce
-from sklearn.neighbors import KNeighborsRegressor
-from sklearn.impute import SimpleImputer
-from sklearn.svm import SVR
-from sklearn.linear_model import LinearRegression
-from catboost import CatBoostRegressor
 
 
 # Налаштування відображення
@@ -32,9 +26,8 @@ sns.set(style="whitegrid", font_scale=1.1)
 # -----------------------------
 # 1. Завантаження та перевірка датасету
 # -----------------------------
-# -----------------------------
+
 # 1.1. Autos dataset
-# -----------------------------
 TRAIN_DATA_PATH = Path("data/raw/mod_05_topic_10_various_data.pkl")
 
 with open(TRAIN_DATA_PATH, 'rb') as fl:
@@ -60,9 +53,7 @@ print(autos.select_dtypes(include=["object", "string"]).describe().T)
 duplicated = autos.duplicated().sum()
 print(f"\n=== DUPLICATED ROWS ===\nTotal duplicated rows: {duplicated}")
 
-# -----------------------------
 # 1.2. Базовий EDA для регресійної задачі (ціль: price)
-# -----------------------------
 TARGET_COL = "price"
 
 # 1.2.1. Перевірка базових статистик цільової змінної
@@ -108,7 +99,7 @@ key_num_features = [
     "length",
     "width",
     "stroke_ratio",
-]
+    ]
 
 for col in key_num_features:
     print(f"\nChecking column: {col}")
@@ -175,8 +166,8 @@ cat_cols = autos.select_dtypes(include=["object"]).columns.tolist()
 # 2.2. Числові ознаки з малим числом унікальних значень (< 15)
 disc_num_cols = [
     col for col in autos.select_dtypes(include=["number"]).columns
-    if autos[col].nunique() < 15
-]
+    if autos[col].nunique() < 15 and col != "compression_ratio" # бо compression_ratio не виглядає дискретною ознакою
+    ]
 
 # 2.3. Об’єднаний список дискретних ознак
 discrete_features = cat_cols + disc_num_cols
@@ -211,3 +202,128 @@ mi_series = pd.Series(mi_scores, index=X.columns).sort_values(ascending=False)
 
 print("\n=== MUTUAL INFORMATION SCORES ===")
 print(mi_series)
+
+
+# ============================================================
+# 4. Оцінювання важливості ознак через RandomForestRegressor
+# ============================================================
+
+# 4.1. Визначення ознак
+# Категоріальні ознаки (ми вже визначали їх у кроці 2)
+cat_cols = autos.select_dtypes(include=["object"]).columns.tolist()
+
+# Числові ознаки
+num_cols = autos.select_dtypes(include=["number"]).columns.tolist()
+num_cols.remove("price")  # цільова змінна не входить у X
+
+# 4.2. Побудова трансформера для кодування категорій
+# проведемо кодування категоріальних / дискретних ознак коректно
+preprocessor = ColumnTransformer(
+    transformers=[
+        ("cat", OneHotEncoder(handle_unknown="ignore"), cat_cols),
+        ("num", "passthrough", num_cols)
+    ]
+)
+
+# 4.3. Побудова моделі RandomForestRegressor
+rf_model = Pipeline(steps=[
+    ("preprocess", preprocessor),
+    ("model", RandomForestRegressor(
+        n_estimators=300,
+        random_state=42,
+        n_jobs=-1
+    ))
+])
+
+# 4.4. Формування X та y
+X = autos.drop(columns=["price"])
+y = autos["price"]
+
+# 4.5. Навчання моделі
+rf_model.fit(X, y)
+
+# 4.6. Отримання важливості ознак
+# Важливо: після OneHotEncoder кількість ознак збільшується.
+# Тому треба отримати правильні імена колонок.
+
+# Імена ознак після трансформації
+encoded_cat_cols = rf_model.named_steps["preprocess"] \
+    .named_transformers_["cat"] \
+    .get_feature_names_out(cat_cols)
+
+all_feature_names = list(encoded_cat_cols) + num_cols
+
+# Важливості ознак
+importances = rf_model.named_steps["model"].feature_importances_
+
+# Створення Series для зручності
+fi_series = pd.Series(importances, index=all_feature_names) \
+    .sort_values(ascending=True)
+
+print("\n=== FEATURE IMPORTANCE (RandomForestRegressor) ===")
+print(fi_series)
+
+# 4.7. Візуалізація важливості ознак
+plt.figure(figsize=(10, 14))
+fi_series.plot.barh()
+plt.title("Важливість ознак (RandomForestRegressor)")
+plt.xlabel("Importance")
+plt.tight_layout()
+plt.show()
+
+
+# ============================================================
+# 5. Масштабування MI та FI через rank(pct=True)
+# ============================================================
+
+df_compare = pd.DataFrame({
+    "MI": mi_series,
+    "FI": fi_series
+})
+
+# 5.1. Ранжування (0–1)
+df_compare["MI_rank"] = df_compare["MI"].rank(pct=True)
+df_compare["FI_rank"] = df_compare["FI"].rank(pct=True)
+
+# 5.2.Сортуємо за MI_rank (можна за FI_rank — не принципово)
+df_compare_sorted = df_compare.sort_values("MI_rank", ascending=False)
+
+print("\n=== COMPARISON (RANKED) ===")
+print(df_compare_sorted)
+
+
+# ============================================================
+# 6. Побудова grouped barplot через seaborn.catplot()
+# ============================================================
+
+# 6.1. Переформатування через melt()
+df_melt = df_compare_sorted[["MI_rank", "FI_rank"]].reset_index().melt(
+    id_vars="index",
+    value_vars=["MI_rank", "FI_rank"],
+    var_name="metric",
+    value_name="value"
+)
+
+# 6.2.Перейменування для краси
+df_melt.rename(columns={"index": "feature"}, inplace=True)
+
+# 6.3. Побудова grouped barplot
+import seaborn as sns
+
+plt.figure(figsize=(12, 14))
+sns.catplot(
+    data=df_melt,
+    kind="bar",
+    x="value",
+    y="feature",
+    hue="metric",
+    height=14,
+    aspect=1.2,
+    palette="Set2"
+)
+
+plt.title("Порівняння MI та Feature Importance (ранги 0–1)")
+plt.xlabel("Rank (0–1)")
+plt.ylabel("Feature")
+plt.tight_layout()
+plt.show()
