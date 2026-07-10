@@ -1,22 +1,14 @@
 import pickle
 import pandas as pd
-import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
-
 from pathlib import Path
-
 from sklearn.preprocessing import OrdinalEncoder
 from sklearn.feature_selection import mutual_info_regression
-
 from sklearn.pipeline import Pipeline
-
 from sklearn.preprocessing import OneHotEncoder
 from sklearn.compose import ColumnTransformer
-
 from sklearn.ensemble import RandomForestRegressor
-
-import category_encoders as ce
 
 
 # Налаштування відображення
@@ -156,9 +148,9 @@ plt.suptitle("Pairplot ключових числових ознак", y=1.02)
 plt.show()
 
 
-# ============================================================
+# -----------------------------
 # 2. Визначення дискретних ознак (у широкому розумінні)
-# ============================================================
+# -----------------------------
 
 # 2.1Категоріальні ознаки (тип object)
 cat_cols = autos.select_dtypes(include=["object"]).columns.tolist()
@@ -176,9 +168,9 @@ print("\n=== DISCRETE FEATURES ===")
 print(discrete_features)
 
 
-# ============================================================
+# -----------------------------
 # 3. Розрахунок Mutual Information між ознаками та price
-# ============================================================
+# -----------------------------
 
 # 3.1. Копія датасету для MI
 df_mi = autos.copy()
@@ -204,9 +196,9 @@ print("\n=== MUTUAL INFORMATION SCORES ===")
 print(mi_series)
 
 
-# ============================================================
+# -----------------------------
 # 4. Оцінювання важливості ознак через RandomForestRegressor
-# ============================================================
+# -----------------------------
 
 # 4.1. Визначення ознак
 # Категоріальні ознаки (ми вже визначали їх у кроці 2)
@@ -245,7 +237,6 @@ rf_model.fit(X, y)
 # 4.6. Отримання важливості ознак
 # Важливо: після OneHotEncoder кількість ознак збільшується.
 # Тому треба отримати правильні імена колонок.
-
 # Імена ознак після трансформації
 encoded_cat_cols = rf_model.named_steps["preprocess"] \
     .named_transformers_["cat"] \
@@ -272,9 +263,9 @@ plt.tight_layout()
 plt.show()
 
 
-# ============================================================
+# -----------------------------
 # 5. Масштабування MI та FI + Агрегування FI до оригінальних ознак
-# ============================================================
+# -----------------------------
 
 # df_compare буде містити MI та FI по ОДНИХ І ТИХ САМИХ ознаках
 # MI — вже по оригінальних ознаках
@@ -298,7 +289,6 @@ fi_agg_series = pd.Series(agg_fi).sort_values(ascending=False)
 print("\n=== AGGREGATED FEATURE IMPORTANCE (ORIGINAL FEATURES) ===")
 print(fi_agg_series)
 
-
 # 5.3. Об’єднання MI та FI в один DataFrame
 df_compare = pd.DataFrame({
     "MI": mi_series,
@@ -319,9 +309,9 @@ print("\n=== COMPARISON (MI vs FI, RANKED) ===")
 print(df_compare_sorted)
 
 
-# ============================================================
+# -----------------------------
 # 6. Побудова grouped barplot через seaborn.catplot()
-# ============================================================
+# -----------------------------
 
 # Переформатування через melt()
 df_melt = df_compare_sorted[["MI_rank", "FI_rank"]].reset_index().melt(
@@ -333,9 +323,7 @@ df_melt = df_compare_sorted[["MI_rank", "FI_rank"]].reset_index().melt(
 
 df_melt.rename(columns={"index": "feature"}, inplace=True)
 
-import seaborn as sns
-
-# ВАЖЛИВО: НЕ створюємо plt.figure(), бо catplot сам створює фігуру
+# plt.figure() не треба, бо catplot сам створює фігуру
 g = sns.catplot(
     data=df_melt,
     kind="bar",
