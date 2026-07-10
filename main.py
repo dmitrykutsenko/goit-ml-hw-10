@@ -273,22 +273,49 @@ plt.show()
 
 
 # ============================================================
-# 5. Масштабування MI та FI через rank(pct=True)
+# 5. Масштабування MI та FI + Агрегування FI до оригінальних ознак
 # ============================================================
 
+# df_compare буде містити MI та FI по ОДНИХ І ТИХ САМИХ ознаках
+# MI — вже по оригінальних ознаках
+# FI — треба агрегувати з dummy назад до оригінальних ознак
+
+fi_full = fi_series.copy()   # FI після OneHotEncoder
+
+agg_fi = {}
+
+# 5.1. Числові ознаки — беремо як є
+for col in num_cols:
+    agg_fi[col] = fi_full.get(col, 0.0)
+
+# 5.2. Категоріальні ознаки — сумуємо всі dummy-колонки
+for cat in cat_cols:
+    mask = fi_full.index.str.startswith(cat + "_")
+    agg_fi[cat] = fi_full[mask].sum()
+
+fi_agg_series = pd.Series(agg_fi).sort_values(ascending=False)
+
+print("\n=== AGGREGATED FEATURE IMPORTANCE (ORIGINAL FEATURES) ===")
+print(fi_agg_series)
+
+
+# 5.3. Об’єднання MI та FI в один DataFrame
 df_compare = pd.DataFrame({
     "MI": mi_series,
-    "FI": fi_series
+    "FI": fi_agg_series
 })
 
-# 5.1. Ранжування (0–1)
+# Викидаємо ознаки, для яких немає MI або FI
+df_compare = df_compare.dropna()
+
+# Ранжування (0–1)
 df_compare["MI_rank"] = df_compare["MI"].rank(pct=True)
 df_compare["FI_rank"] = df_compare["FI"].rank(pct=True)
 
-# 5.2.Сортуємо за MI_rank (можна за FI_rank — не принципово)
+# Сортуємо за MI_rank (можна за FI_rank — не принципово)
 df_compare_sorted = df_compare.sort_values("MI_rank", ascending=False)
 
-print("\n=== COMPARISON (RANKED) ===")
+print("\n=== COMPARISON (MI vs FI, RANKED) ===")
 print(df_compare_sorted)
 
 
@@ -296,7 +323,7 @@ print(df_compare_sorted)
 # 6. Побудова grouped barplot через seaborn.catplot()
 # ============================================================
 
-# 6.1. Переформатування через melt()
+# Переформатування через melt()
 df_melt = df_compare_sorted[["MI_rank", "FI_rank"]].reset_index().melt(
     id_vars="index",
     value_vars=["MI_rank", "FI_rank"],
@@ -304,14 +331,12 @@ df_melt = df_compare_sorted[["MI_rank", "FI_rank"]].reset_index().melt(
     value_name="value"
 )
 
-# 6.2.Перейменування для краси
 df_melt.rename(columns={"index": "feature"}, inplace=True)
 
-# 6.3. Побудова grouped barplot
 import seaborn as sns
 
-plt.figure(figsize=(12, 14))
-sns.catplot(
+# ВАЖЛИВО: НЕ створюємо plt.figure(), бо catplot сам створює фігуру
+g = sns.catplot(
     data=df_melt,
     kind="bar",
     x="value",
@@ -322,8 +347,7 @@ sns.catplot(
     palette="Set2"
 )
 
-plt.title("Порівняння MI та Feature Importance (ранги 0–1)")
-plt.xlabel("Rank (0–1)")
-plt.ylabel("Feature")
-plt.tight_layout()
+g.set_axis_labels("Rank (0–1)", "Feature")
+g.fig.suptitle("Порівняння MI та Feature Importance (ранги 0–1)", y=1.02)
+
 plt.show()
